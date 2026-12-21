@@ -263,7 +263,7 @@ def generate():
     doc.save(out)
     out.seek(0)
 
-    # Nachbesserung direkt im fertigen DOCX-Stream, falls 4-7 noch als Platzhalter/Ziffer stehen
+    # Nachbesserung direkt im fertigen DOCX-Stream
     check_doc = Document(io.BytesIO(out.getvalue()))
     paras = list(iter_all_paragraphs(check_doc))
 
@@ -281,20 +281,38 @@ def generate():
     )
 
     changed = False
+    active_digit = None
+    saw_text_in_block = False
+
     for i, p in enumerate(paras):
+      txt = p.text.strip()
+
       for ph, val in placeholders.items():
         if ph in p.text and val:
           p.text = p.text.replace(ph, val)
           changed = True
 
-      txt = p.text.strip()
-      for prefix, digit, val in prefixes:
-        if txt.startswith(prefix) and val and i + 1 < len(paras):
-          nxt = paras[i + 1]
-          if nxt.text.strip() in (digit, f'{{{{{digit}}}}}', ''):
-            print(f'FALLBACK HIT {prefix} -> ersetze {nxt.text.strip()!r}')
-            nxt.text = val
+      matched_prefix = next(
+          (digit for prefix, digit, _ in prefixes if txt.startswith(prefix)),
+          None,
+      )
+      if matched_prefix:
+        active_digit = matched_prefix
+        saw_text_in_block = False
+        continue
+
+      if active_digit:
+        if txt == active_digit and saw_text_in_block:
+          print(f'CLEANUP REMOVE stray digit {active_digit!r}')
+          parent = p._element.getparent()
+          if parent is not None:
+            parent.remove(p._element)
             changed = True
+          active_digit = None
+          continue
+
+        if txt and txt != active_digit:
+          saw_text_in_block = True
 
     if changed:
       out = io.BytesIO()
