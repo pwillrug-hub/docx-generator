@@ -4,6 +4,7 @@ import re
 import traceback
 from docxtpl import DocxTemplate
 from docx import Document
+from docx.oxml import OxmlElement, qn
 from flask import Flask, jsonify, request, send_file
 
 app = Flask(__name__)
@@ -325,6 +326,13 @@ def generate():
 
         if txt:
           filled[active_digit] = True
+
+    settings = check_doc.part.settings.element
+    if settings.find(qn('w:updateFields')) is None:
+      upd = OxmlElement('w:updateFields')
+      upd.set(qn('w:val'), 'true')
+      settings.append(upd)
+      changed = True
 
     if changed:
       out = io.BytesIO()
