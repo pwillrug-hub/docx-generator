@@ -248,6 +248,14 @@ def generate():
         ),
     }
 
+    print(
+        'DEBUG 4-7:',
+        repr(context['4'][:60]),
+        repr(context['5'][:60]),
+        repr(context['6'][:60]),
+        repr(context['7'][:60]),
+    )
+
     doc = DocxTemplate(template_path)
     doc.render(context)
 
@@ -259,18 +267,18 @@ def generate():
     check_doc = Document(io.BytesIO(out.getvalue()))
     paras = list(iter_all_paragraphs(check_doc))
 
-    replacements = {
-        '4.': context['4'],
-        '5.': context['5'],
-        '6.': context['6'],
-        '7.': context['7'],
-    }
     placeholders = {
         '{{4}}': context['4'],
         '{{5}}': context['5'],
         '{{6}}': context['6'],
         '{{7}}': context['7'],
     }
+    prefixes = (
+        ('4.', '4', context['4']),
+        ('5.', '5', context['5']),
+        ('6.', '6', context['6']),
+        ('7.', '7', context['7']),
+    )
 
     changed = False
     for i, p in enumerate(paras):
@@ -280,13 +288,13 @@ def generate():
           changed = True
 
       txt = p.text.strip()
-      if txt in replacements and i + 1 < len(paras):
-        nxt = paras[i + 1]
-        expected_digit = txt[:-1]
-        if nxt.text.strip() == expected_digit and replacements[txt]:
-          print(f'FALLBACK HIT {txt} -> ersetze {expected_digit!r}')
-          nxt.text = replacements[txt]
-          changed = True
+      for prefix, digit, val in prefixes:
+        if txt.startswith(prefix) and val and i + 1 < len(paras):
+          nxt = paras[i + 1]
+          if nxt.text.strip() in (digit, f'{{{{{digit}}}}}', ''):
+            print(f'FALLBACK HIT {prefix} -> ersetze {nxt.text.strip()!r}')
+            nxt.text = val
+            changed = True
 
     if changed:
       out = io.BytesIO()
