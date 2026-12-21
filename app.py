@@ -3,6 +3,7 @@ import os
 import re
 import traceback
 from docxtpl import DocxTemplate
+from docx import Document
 from flask import Flask, jsonify, request, send_file
 
 app = Flask(__name__)
@@ -32,6 +33,16 @@ def pick_field(data, *candidates):
     if val is not None and str(val).strip() != '':
       return clean_val(val)
   return ''
+
+
+def iter_all_paragraphs(container):
+  for p in container.paragraphs:
+    yield p
+  for t in container.tables:
+    for row in t.rows:
+      for cell in row.cells:
+        for p in iter_all_paragraphs(cell):
+          yield p
 
 
 @app.route('/', methods=['GET'])
@@ -237,20 +248,50 @@ def generate():
         ),
     }
 
-    print(
-        'DEBUG 4-7:',
-        repr(context['4'][:60]),
-        repr(context['5'][:60]),
-        repr(context['6'][:60]),
-        repr(context['7'][:60]),
-    )
-
     doc = DocxTemplate(template_path)
     doc.render(context)
 
     out = io.BytesIO()
     doc.save(out)
     out.seek(0)
+
+    # Nachbesserung direkt im fertigen DOCX-Stream, falls 4-7 noch als Platzhalter/Ziffer stehen
+    check_doc = Document(io.BytesIO(out.getvalue()))
+    paras = list(iter_all_paragraphs(check_doc))
+
+    replacements = {
+        '4.': context['4'],
+        '5.': context['5'],
+        '6.': context['6'],
+        '7.': context['7'],
+    }
+    placeholders = {
+        '{{4}}': context['4'],
+        '{{5}}': context['5'],
+        '{{6}}': context['6'],
+        '{{7}}': context['7'],
+    }
+
+    changed = False
+    for i, p in enumerate(paras):
+      for ph, val in placeholders.items():
+        if ph in p.text and val:
+          p.text = p.text.replace(ph, val)
+          changed = True
+
+      txt = p.text.strip()
+      if txt in replacements and i + 1 < len(paras):
+        nxt = paras[i + 1]
+        expected_digit = txt[:-1]
+        if nxt.text.strip() == expected_digit and replacements[txt]:
+          print(f'FALLBACK HIT {txt} -> ersetze {expected_digit!r}')
+          nxt.text = replacements[txt]
+          changed = True
+
+    if changed:
+      out = io.BytesIO()
+      check_doc.save(out)
+      out.seek(0)
 
     return send_file(
         out,
