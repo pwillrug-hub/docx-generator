@@ -17,13 +17,18 @@ def clean_val(val):
   return val_str
 
 
+def norm_key(key):
+  """Normalisiert Schlüsselnamen (ignoriert Rand- und doppelte Leerzeichen)."""
+  return re.sub(r'\s+', ' ', str(key).strip())
+
+
 def pick_field(data, *candidates):
-  """Sucht den ersten nicht-leeren Wert aus den Kandidaten (ignoriert Rand-Leerzeichen)."""
+  """Sucht den ersten nicht-leeren Wert aus den Kandidaten."""
   if not isinstance(data, dict):
     return ''
-  normalized = {str(k).strip(): v for k, v in data.items()}
+  normalized = {norm_key(k): v for k, v in data.items()}
   for key in candidates:
-    val = normalized.get(str(key).strip())
+    val = normalized.get(norm_key(key))
     if val is not None and str(val).strip() != '':
       return clean_val(val)
   return ''
@@ -38,6 +43,8 @@ def index():
 def generate():
   try:
     incoming = request.get_json(silent=True)
+    if isinstance(incoming, list) and len(incoming) > 0:
+      incoming = incoming[0]
     if isinstance(incoming, dict) and isinstance(incoming.get('body'), dict):
       data = incoming['body']
     elif isinstance(incoming, dict):
@@ -59,22 +66,21 @@ def generate():
             data,
             'Trage bitte deinen Namen ein',
             'Name der Teilhabeassistenz',
-            'NameTHA',
         ),
         'Datum': pick_field(
             data,
+            'ERstellungsdatum des Berichts',
+            'Erstellungsdatum des Berichts',
             'Datum',
             'Datum der Berichterstellung',
-            'Datum',
         ),
         'TL': pick_field(
             data,
             'Deine Teamleitung ist:',
             'Name der Teamleitung',
-            'TL',
         ),
-        'datum_start': pick_field(data, 'Berichtszeitraum von', 'datum_start'),
-        'Datum_ende': pick_field(data, 'Berichtszeitraum bis', 'Datum_ende'),
+        'datum_start': pick_field(data, 'Berichtszeitraum von'),
+        'Datum_ende': pick_field(data, 'Berichtszeitraum bis'),
         'BerichtZeit': pick_field(
             data,
             (
@@ -82,43 +88,32 @@ def generate():
                 ' THA’s innerhalb eines Berichtszeitraums) von… bis…:'
             ),
             'Berichtszeitraum',
-            'BerichtZeit',
         ),
-        'StartMa': pick_field(data, 'Beginn der Maßnahme', 'StartMa'),
+        'StartMa': pick_field(data, 'Beginn der Maßnahme'),
         'std': pick_field(
             data,
             'Bewilligter Stundenumfang der Teilhabeassistenz:',
             'Bewilligter Stundenumfang',
-            'std',
         ),
         # Poolbetreuung (Checkboxen)
         'Pool_ja': '☑' if pool_raw == 'ja' else '☐',
         'Pool_nein': '☑' if pool_raw == 'nein' else '☐',
         # Betreuungszeiten
-        'Mo': pick_field(data, 'Montag', 'Betreuungsstunden Montag', 'Mo'),
-        'Di': pick_field(data, 'Dienstag', 'Betreuungsstunden Dienstag', 'Di'),
-        'Mi': pick_field(data, 'Mittwoch', 'Betreuungsstunden Mittwoch', 'Mi'),
-        'Do': pick_field(
-            data, 'Donnerstag', 'Betreuungsstunden Donnerstag', 'Do'
-        ),
-        'Fr': pick_field(data, 'Freitag', 'Betreuungsstunden Freitag', 'Fr'),
+        'Mo': pick_field(data, 'Montag', 'Betreuungsstunden Montag'),
+        'Di': pick_field(data, 'Dienstag', 'Betreuungsstunden Dienstag'),
+        'Mi': pick_field(data, 'Mittwoch', 'Betreuungsstunden Mittwoch'),
+        'Do': pick_field(data, 'Donnerstag', 'Betreuungsstunden Donnerstag'),
+        'Fr': pick_field(data, 'Freitag', 'Betreuungsstunden Freitag'),
         # Personalien
         'NameKi': pick_field(
             data,
             'Name, Vorname:',
             'Name, Vorname des Kindes',
-            'NameKi',
         ),
-        'Kl': pick_field(data, 'Klassenstufe:', 'Klassenstufe', 'Kl'),
-        'SJ': pick_field(
-            data, 'Schulbesuchsjahr:', 'Schulbesuchsjahr', 'SJ'
-        ),
-        'NameS': pick_field(
-            data, 'Name der Schule:', 'Name der Schule', 'NameS'
-        ),
-        'NameKl': pick_field(
-            data, 'Name der Lehrkraft:', 'Name der Lehrkraft', 'NameKl'
-        ),
+        'Kl': pick_field(data, 'Klassenstufe:', 'Klassenstufe'),
+        'SJ': pick_field(data, 'Schulbesuchsjahr:', 'Schulbesuchsjahr'),
+        'NameS': pick_field(data, 'Name der Schule:', 'Name der Schule'),
+        'NameKl': pick_field(data, 'Name der Lehrkraft:', 'Name der Lehrkraft'),
         'PoolQ': pick_field(
             data,
             (
@@ -127,7 +122,6 @@ def generate():
                 ' wie ist der Stundenumfang? Ist eine Poollösung möglich?'
             ),
             'Poollösung möglich / andere Kostenträger',
-            'PoolQ',
         ),
         # Freitextblöcke 4 & 5
         '4': pick_field(
@@ -138,110 +132,91 @@ def generate():
                 ' Berichtszeitraum'
             ),
             'Ereignisse / Vorkommnisse',
-            '4',
         ),
         '5': pick_field(
             data,
             'Entwicklung, Fortschritte, Unterstützungsbedarf',
-            (
-                'Entwicklung / Fortschritte / Unterstützungsbedarf (allg.)'
-            ),
-            '5',
+            'Entwicklung / Fortschritte / Unterstützungsbedarf (allg.)',
         ),
         # Bereich A - Lernen
         'aa': pick_field(
             data,
             'a) Entwicklung (Fortschritte, ggf. Rückschritte) (a):',
             'Lernbereich - Entwicklung',
-            'aa',
         ),
         'ab': pick_field(
             data,
             'b) aktueller (noch vorhandener) Unterstützungsbedarf (a):',
             'Lernbereich - Unterstützungsbedarf',
-            'ab',
         ),
         'ac': pick_field(
             data,
             'c) Vorschläge zur Verbesserung/ Optimierung (a):',
             'Lernbereich - Verbesserungsvorschläge',
-            'ac',
         ),
         # Bereich B - Sozial-emotional
         'ba': pick_field(
             data,
             'a) Entwicklung (Fortschritte, ggf. Rückschritte) (b):',
             'Sozial-emotional - Entwicklung',
-            'ba',
         ),
         'bb': pick_field(
             data,
             'b) aktueller (noch vorhandener) Unterstützungsbedarf (b):',
             'Sozial-emotional - Unterstützungsbedarf',
-            'bb',
         ),
         'bc': pick_field(
             data,
             'c) Vorschläge zur Verbesserung/ Optimierung (b) :',
             'Sozial-emotional - Verbesserungsvorschläge',
-            'bc',
         ),
         # Bereich C - Kommunikation
         'ca': pick_field(
             data,
             'a) Entwicklung (Fortschritte, ggf. Rückschritte) (c) :',
             'Kommunikation - Entwicklung',
-            'ca',
         ),
         'cb': pick_field(
             data,
             'b) aktueller (noch vorhandener) Unterstützungsbedarf (c):',
             'Kommunikation - Unterstützungsbedarf',
-            'cb',
         ),
         'cc': pick_field(
             data,
             'c) Vorschläge zur Verbesserung/ Optimierung (c):',
             'Kommunikation - Verbesserungsvorschläge',
-            'cc',
         ),
         # Bereich D - Motorik
         'da': pick_field(
             data,
             'a) Entwicklung (Fortschritte, ggf. Rückschritte) (d):',
             'Motorik - Entwicklung',
-            'da',
         ),
         'db': pick_field(
             data,
             'b) aktueller (noch vorhandener) Unterstützungsbedarf (d):',
             'Motorik - Unterstützungsbedarf',
-            'db',
         ),
         'dc': pick_field(
             data,
             'c) Vorschläge zur Verbesserung/ Optimierung (d):',
             'Motorik - Verbesserungsvorschläge',
-            'dc',
         ),
         # Bereich E - Lebenspraxis
         'ea': pick_field(
             data,
             'a) Entwicklung (Fortschritte, ggf. Rückschritte) (e):',
             'Lebenspraxis - Entwicklung',
-            'ea',
         ),
         'eb': pick_field(
             data,
             'b) aktueller (noch vorhandener) Unterstützungsbedarf (e):',
             'Lebenspraxis - Unterstützungsbedarf',
-            'eb',
         ),
         'ec': pick_field(
             data,
             'c) Vorschläge zur Verbesserung/ Optimierung (e):',
             'Lebenspraxis - Verbesserungsvorschläge',
-            'ec',
         ),
         # Abschluss 6 & 7
         '6': pick_field(
@@ -251,7 +226,6 @@ def generate():
                 ' (Schüler/in, Lehrkraft, Eltern)'
             ),
             'Zusammenarbeit Beteiligte',
-            '6',
         ),
         '7': pick_field(
             data,
@@ -260,7 +234,6 @@ def generate():
                 ' Stundenreduzierung führen?'
             ),
             'Perspektive / Beendigung / Stundenreduzierung',
-            '7',
         ),
     }
 
