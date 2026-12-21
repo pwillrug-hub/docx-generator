@@ -237,6 +237,14 @@ def generate():
         ),
     }
 
+    print(
+        'DEBUG 4-7:',
+        repr(context['4'][:60]),
+        repr(context['5'][:60]),
+        repr(context['6'][:60]),
+        repr(context['7'][:60]),
+    )
+
     doc = DocxTemplate(template_path)
     doc.render(context)
 
