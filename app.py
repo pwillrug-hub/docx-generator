@@ -4,7 +4,8 @@ import re
 import traceback
 from docxtpl import DocxTemplate
 from docx import Document
-from docx.oxml import OxmlElement, qn
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from flask import Flask, jsonify, request, send_file
 
 app = Flask(__name__)
