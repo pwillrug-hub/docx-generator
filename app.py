@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import traceback
 from docxtpl import DocxTemplate
 from flask import Flask, jsonify, request, send_file
@@ -8,14 +9,24 @@ app = Flask(__name__)
 
 
 def clean_val(val):
-  """Bereinigt Werte, damit Word-Dateien nicht durch Sonderzeichen beschädigt werden."""
+  """Bereinigt Werte, damit Steuerzeichen und kaputte Umbrüche Word/XML nicht beschädigen."""
   if val is None:
     return ''
-  # In String umwandeln und problematische XML-Zeichen oder kaputte Umbrüche entschärfen
-  val_str = str(val)
-  # Zeilenumbrüche für docxtpl korrekt erhalten, aber Null-Bytes/Steuerzeichen entfernen
-  val_str = val_str.replace('\r\n', '\n').replace('\r', '\n')
+  val_str = str(val).replace('\r\n', '\n').replace('\r', '\n')
+  val_str = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', '', val_str)
   return val_str
+
+
+def pick_field(data, *candidates):
+  """Sucht den ersten nicht-leeren Wert aus den Kandidaten (ignoriert Rand-Leerzeichen)."""
+  if not isinstance(data, dict):
+    return ''
+  normalized = {str(k).strip(): v for k, v in data.items()}
+  for key in candidates:
+    val = normalized.get(str(key).strip())
+    if val is not None and str(val).strip() != '':
+      return clean_val(val)
+  return ''
 
 
 @app.route('/', methods=['GET'])
@@ -26,214 +37,242 @@ def index():
 @app.route('/generate', methods=['POST'])
 def generate():
   try:
-    data = request.json or {}
-    if not data and request.form:
+    incoming = request.get_json(silent=True)
+    if isinstance(incoming, dict) and isinstance(incoming.get('body'), dict):
+      data = incoming['body']
+    elif isinstance(incoming, dict):
+      data = incoming
+    elif request.form:
       data = request.form.to_dict()
+    else:
+      data = {}
 
-    # 1. Prüfen, ob die Vorlage existiert
     template_path = 'vorlage.docx'
     if not os.path.exists(template_path):
       return jsonify({'error': f'Template {template_path} not found'}), 500
 
-    # 2. ALLE Platzhalter mit clean_val() absichern (verhindert Word-Beschädigung)
+    pool_raw = pick_field(data, 'Poolbetreuung:', 'Poolbetreuung').strip().lower()
+
     context = {
         # Stammdaten
-        'NameTHA': clean_val(
-            data.get('Trage bitte deinen Namen ein')
-            or data.get('Name der Teilhabeassistenz')
+        'NameTHA': pick_field(
+            data,
+            'Trage bitte deinen Namen ein',
+            'Name der Teilhabeassistenz',
+            'NameTHA',
         ),
-        'Datum': clean_val(
-            data.get('Datum') or data.get('Datum der Berichterstellung')
+        'Datum': pick_field(
+            data,
+            'Datum',
+            'Datum der Berichterstellung',
+            'Datum',
         ),
-        'TL': clean_val(
-            data.get('Deine Teamleitung ist:')
-            or data.get('Name der Teamleitung')
+        'TL': pick_field(
+            data,
+            'Deine Teamleitung ist:',
+            'Name der Teamleitung',
+            'TL',
         ),
-        'datum_start': clean_val(data.get('Berichtszeitraum von')),
-        'Datum_ende': clean_val(data.get('Berichtszeitraum bis')),
-        'BerichtZeit': clean_val(
-            data.get(
+        'datum_start': pick_field(data, 'Berichtszeitraum von', 'datum_start'),
+        'Datum_ende': pick_field(data, 'Berichtszeitraum bis', 'Datum_ende'),
+        'BerichtZeit': pick_field(
+            data,
+            (
                 'Angaben des Zuständigkeitszeitraums (nur bei Einsatz mehrerer'
                 ' THA’s innerhalb eines Berichtszeitraums) von… bis…:'
-            )
-            or data.get('Berichtszeitraum')
+            ),
+            'Berichtszeitraum',
+            'BerichtZeit',
         ),
-        'StartMa': clean_val(data.get('Beginn der Maßnahme')),
-        'std': clean_val(
-            data.get('Bewilligter Stundenumfang der Teilhabeassistenz:')
-            or data.get('Bewilligter Stundenumfang')
+        'StartMa': pick_field(data, 'Beginn der Maßnahme', 'StartMa'),
+        'std': pick_field(
+            data,
+            'Bewilligter Stundenumfang der Teilhabeassistenz:',
+            'Bewilligter Stundenumfang',
+            'std',
         ),
-        # Poolbetreuung (Ja/Nein)
-        'Pool_ja': '☑'
-        if str(
-            data.get('Poolbetreuung:') or data.get('Poolbetreuung')
-        ).strip().lower()
-        == 'ja'
-        else '☐',
-        'Pool_nein': '☑'
-        if str(
-            data.get('Poolbetreuung:') or data.get('Poolbetreuung')
-        ).strip().lower()
-        == 'nein'
-        else '☐',
+        # Poolbetreuung (Checkboxen)
+        'Pool_ja': '☑' if pool_raw == 'ja' else '☐',
+        'Pool_nein': '☑' if pool_raw == 'nein' else '☐',
         # Betreuungszeiten
-        'Mo': clean_val(
-            data.get('Montag') or data.get('Betreuungsstunden Montag')
+        'Mo': pick_field(data, 'Montag', 'Betreuungsstunden Montag', 'Mo'),
+        'Di': pick_field(data, 'Dienstag', 'Betreuungsstunden Dienstag', 'Di'),
+        'Mi': pick_field(data, 'Mittwoch', 'Betreuungsstunden Mittwoch', 'Mi'),
+        'Do': pick_field(
+            data, 'Donnerstag', 'Betreuungsstunden Donnerstag', 'Do'
         ),
-        'Di': clean_val(
-            data.get('Dienstag') or data.get('Betreuungsstunden Dienstag')
-        ),
-        'Mi': clean_val(
-            data.get('Mittwoch') or data.get('Betreuungsstunden Mittwoch')
-        ),
-        'Do': clean_val(
-            data.get('Donnerstag') or data.get('Betreuungsstunden Donnerstag')
-        ),
-        'Fr': clean_val(
-            data.get('Freitag') or data.get('Betreuungsstunden Freitag')
-        ),
+        'Fr': pick_field(data, 'Freitag', 'Betreuungsstunden Freitag', 'Fr'),
         # Personalien
-        'NameKi': clean_val(
-            data.get('Name, Vorname: ')
-            or data.get('Name, Vorname des Kindes')
+        'NameKi': pick_field(
+            data,
+            'Name, Vorname:',
+            'Name, Vorname des Kindes',
+            'NameKi',
         ),
-        'Kl': clean_val(
-            data.get('Klassenstufe:') or data.get('Klassenstufe')
+        'Kl': pick_field(data, 'Klassenstufe:', 'Klassenstufe', 'Kl'),
+        'SJ': pick_field(
+            data, 'Schulbesuchsjahr:', 'Schulbesuchsjahr', 'SJ'
         ),
-        'SJ': clean_val(
-            data.get('Schulbesuchsjahr:') or data.get('Schulbesuchsjahr')
+        'NameS': pick_field(
+            data, 'Name der Schule:', 'Name der Schule', 'NameS'
         ),
-        'NameS': clean_val(
-            data.get('Name der Schule: ') or data.get('Name der Schule')
+        'NameKl': pick_field(
+            data, 'Name der Lehrkraft:', 'Name der Lehrkraft', 'NameKl'
         ),
-        'NameKl': clean_val(
-            data.get('Name der Lehrkraft:') or data.get('Name der Lehrkraft')
-        ),
-        'PoolQ': clean_val(
-            data.get(
+        'PoolQ': pick_field(
+            data,
+            (
                 'Gibt es bereits eine Schülerin/ einen Schüler mit einer'
                 ' Teilhabeassistenz in der Klasse (auch anderer Kostenträger),'
                 ' wie ist der Stundenumfang? Ist eine Poollösung möglich?'
-            )
-            or data.get('Poollösung möglich / andere Kostenträger')
+            ),
+            'Poollösung möglich / andere Kostenträger',
+            'PoolQ',
         ),
-        # Berichtsfelder & Freitextblöcke
-        '4': clean_val(
-            data.get(
+        # Freitextblöcke 4 & 5
+        '4': pick_field(
+            data,
+            (
                 'Ereignisse (besondere Vorkommnisse, Auffälligkeiten,'
                 ' Ausfallzeiten, Praktika etc.) der Schülerin / des Schülers im'
                 ' Berichtszeitraum'
-            )
-            or data.get('Ereignisse / Vorkommnisse')
+            ),
+            'Ereignisse / Vorkommnisse',
+            '4',
         ),
-        '5': clean_val(
-            data.get('Entwicklung, Fortschritte, Unterstützungsbedarf')
-            or data.get('Entwicklung / Fortschritte / Unterstützungsbedarf'
-            ' (allg.)')
+        '5': pick_field(
+            data,
+            'Entwicklung, Fortschritte, Unterstützungsbedarf',
+            (
+                'Entwicklung / Fortschritte / Unterstützungsbedarf (allg.)'
+            ),
+            '5',
         ),
         # Bereich A - Lernen
-        'aa': clean_val(
-            data.get('a) Entwicklung (Fortschritte, ggf. Rückschritte) (a): ')
-            or data.get('Lernbereich - Entwicklung')
+        'aa': pick_field(
+            data,
+            'a) Entwicklung (Fortschritte, ggf. Rückschritte) (a):',
+            'Lernbereich - Entwicklung',
+            'aa',
         ),
-        'ab': clean_val(
-            data.get(
-                'b) aktueller (noch vorhandener) Unterstützungsbedarf (a): '
-            )
-            or data.get('Lernbereich - Unterstützungsbedarf')
+        'ab': pick_field(
+            data,
+            'b) aktueller (noch vorhandener) Unterstützungsbedarf (a):',
+            'Lernbereich - Unterstützungsbedarf',
+            'ab',
         ),
-        'ac': clean_val(
-            data.get('c) Vorschläge zur Verbesserung/ Optimierung (a):')
-            or data.get('Lernbereich - Verbesserungsvorschläge')
+        'ac': pick_field(
+            data,
+            'c) Vorschläge zur Verbesserung/ Optimierung (a):',
+            'Lernbereich - Verbesserungsvorschläge',
+            'ac',
         ),
         # Bereich B - Sozial-emotional
-        'ba': clean_val(
-            data.get('a) Entwicklung (Fortschritte, ggf. Rückschritte) (b): ')
-            or data.get('Sozial-emotional - Entwicklung')
+        'ba': pick_field(
+            data,
+            'a) Entwicklung (Fortschritte, ggf. Rückschritte) (b):',
+            'Sozial-emotional - Entwicklung',
+            'ba',
         ),
-        'bb': clean_val(
-            data.get(
-                'b) aktueller (noch vorhandener) Unterstützungsbedarf  (b): '
-            )
-            or data.get('Sozial-emotional - Unterstützungsbedarf')
+        'bb': pick_field(
+            data,
+            'b) aktueller (noch vorhandener) Unterstützungsbedarf (b):',
+            'Sozial-emotional - Unterstützungsbedarf',
+            'bb',
         ),
-        'bc': clean_val(
-            data.get('c) Vorschläge zur Verbesserung/ Optimierung (b) :')
-            or data.get('Sozial-emotional - Verbesserungsvorschläge')
+        'bc': pick_field(
+            data,
+            'c) Vorschläge zur Verbesserung/ Optimierung (b) :',
+            'Sozial-emotional - Verbesserungsvorschläge',
+            'bc',
         ),
         # Bereich C - Kommunikation
-        'ca': clean_val(
-            data.get(
-                'a) Entwicklung (Fortschritte, ggf. Rückschritte)  (c)   : '
-            )
-            or data.get('Kommunikation - Entwicklung')
+        'ca': pick_field(
+            data,
+            'a) Entwicklung (Fortschritte, ggf. Rückschritte) (c) :',
+            'Kommunikation - Entwicklung',
+            'ca',
         ),
-        'cb': clean_val(
-            data.get(
-                'b) aktueller (noch vorhandener) Unterstützungsbedarf  (c): '
-            )
-            or data.get('Kommunikation - Unterstützungsbedarf')
+        'cb': pick_field(
+            data,
+            'b) aktueller (noch vorhandener) Unterstützungsbedarf (c):',
+            'Kommunikation - Unterstützungsbedarf',
+            'cb',
         ),
-        'cc': clean_val(
-            data.get('c) Vorschläge zur Verbesserung/ Optimierung  (c):')
-            or data.get('Kommunikation - Verbesserungsvorschläge')
+        'cc': pick_field(
+            data,
+            'c) Vorschläge zur Verbesserung/ Optimierung (c):',
+            'Kommunikation - Verbesserungsvorschläge',
+            'cc',
         ),
         # Bereich D - Motorik
-        'da': clean_val(
-            data.get('a) Entwicklung (Fortschritte, ggf. Rückschritte) (d): ')
-            or data.get('Motorik - Entwicklung')
+        'da': pick_field(
+            data,
+            'a) Entwicklung (Fortschritte, ggf. Rückschritte) (d):',
+            'Motorik - Entwicklung',
+            'da',
         ),
-        'db': clean_val(
-            data.get(
-                'b) aktueller (noch vorhandener) Unterstützungsbedarf (d): '
-            )
-            or data.get('Motorik - Unterstützungsbedarf')
+        'db': pick_field(
+            data,
+            'b) aktueller (noch vorhandener) Unterstützungsbedarf (d):',
+            'Motorik - Unterstützungsbedarf',
+            'db',
         ),
-        'dc': clean_val(
-            data.get('c) Vorschläge zur Verbesserung/ Optimierung (d):')
-            or data.get('Motorik - Verbesserungsvorschläge')
+        'dc': pick_field(
+            data,
+            'c) Vorschläge zur Verbesserung/ Optimierung (d):',
+            'Motorik - Verbesserungsvorschläge',
+            'dc',
         ),
         # Bereich E - Lebenspraxis
-        'ea': clean_val(
-            data.get('a) Entwicklung (Fortschritte, ggf. Rückschritte) (e): ')
-            or data.get('Lebenspraxis - Entwicklung')
+        'ea': pick_field(
+            data,
+            'a) Entwicklung (Fortschritte, ggf. Rückschritte) (e):',
+            'Lebenspraxis - Entwicklung',
+            'ea',
         ),
-        'eb': clean_val(
-            data.get(
-                'b) aktueller (noch vorhandener) Unterstützungsbedarf (e): '
-            )
-            or data.get('Lebenspraxis - Unterstützungsbedarf')
+        'eb': pick_field(
+            data,
+            'b) aktueller (noch vorhandener) Unterstützungsbedarf (e):',
+            'Lebenspraxis - Unterstützungsbedarf',
+            'eb',
         ),
-        'ec': clean_val(
-            data.get('c) Vorschläge zur Verbesserung/ Optimierung (e):')
-            or data.get('Lebenspraxis - Verbesserungsvorschläge')
+        'ec': pick_field(
+            data,
+            'c) Vorschläge zur Verbesserung/ Optimierung (e):',
+            'Lebenspraxis - Verbesserungsvorschläge',
+            'ec',
         ),
-        # Abschluss
-        '6': clean_val(
-            data.get(
+        # Abschluss 6 & 7
+        '6': pick_field(
+            data,
+            (
                 'Wie gestaltet sich die Zusammenarbeit zwischen den Beteiligten'
                 ' (Schüler/in, Lehrkraft, Eltern)'
-            )
-            or data.get('Zusammenarbeit Beteiligte')
+            ),
+            'Zusammenarbeit Beteiligte',
+            '6',
         ),
-        '7': clean_val(
-            data.get(
+        '7': pick_field(
+            data,
+            (
                 'Was könnte perspektivisch zur Beendigung der Maßnahme oder'
                 ' Stundenreduzierung führen?'
-            )
-            or data.get('Perspektive / Beendigung / Stundenreduzierung')
+            ),
+            'Perspektive / Beendigung / Stundenreduzierung',
+            '7',
         ),
     }
 
-    # 3. Template rendern
     doc = DocxTemplate(template_path)
     doc.render(context)
+
     out = io.BytesIO()
     doc.save(out)
+    out.seek(0)
 
-    # 4. Fertige DOCX sicher zurückgeben
     return send_file(
-        io.BytesIO(out.getvalue()),
+        out,
         mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         as_attachment=True,
         download_name='Bericht.docx',
