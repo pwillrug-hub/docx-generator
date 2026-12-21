@@ -263,7 +263,7 @@ def generate():
     doc.save(out)
     out.seek(0)
 
-    # Nachbesserung direkt im fertigen DOCX-Stream
+    # Deterministische Nachbesserung direkt im DOCX-Stream
     check_doc = Document(io.BytesIO(out.getvalue()))
     paras = list(iter_all_paragraphs(check_doc))
 
@@ -282,37 +282,49 @@ def generate():
 
     changed = False
     active_digit = None
-    saw_text_in_block = False
+    active_val = ''
+    filled = {d: False for _, d, _ in prefixes}
 
-    for i, p in enumerate(paras):
-      txt = p.text.strip()
-
+    for p in paras:
       for ph, val in placeholders.items():
         if ph in p.text and val:
           p.text = p.text.replace(ph, val)
           changed = True
 
-      matched_prefix = next(
-          (digit for prefix, digit, _ in prefixes if txt.startswith(prefix)),
+      txt = p.text.strip()
+      matched = next(
+          ((d, v) for prefix, d, v in prefixes if txt.startswith(prefix)),
           None,
       )
-      if matched_prefix:
-        active_digit = matched_prefix
-        saw_text_in_block = False
+      if matched:
+        active_digit, active_val = matched
         continue
 
       if active_digit:
-        if txt == active_digit and saw_text_in_block:
-          print(f'CLEANUP REMOVE stray digit {active_digit!r}')
-          parent = p._element.getparent()
-          if parent is not None:
-            parent.remove(p._element)
-            changed = True
+        # Neuer Hauptabschnitt/Bereich beendet den aktiven Block
+        if re.match(r'^[A-E]\.\s', txt) or re.match(
+            r'^Bericht erstellt von', txt, re.I
+        ):
           active_digit = None
+          active_val = ''
           continue
 
-        if txt and txt != active_digit:
-          saw_text_in_block = True
+        if txt == active_digit:
+          if not filled[active_digit] and active_val:
+            print(f'FALLBACK FILL {active_digit} -> setze Text')
+            p.text = active_val
+            filled[active_digit] = True
+            changed = True
+          else:
+            print(f'CLEANUP REMOVE stray digit {active_digit!r}')
+            parent = p._element.getparent()
+            if parent is not None:
+              parent.remove(p._element)
+              changed = True
+          continue
+
+        if txt:
+          filled[active_digit] = True
 
     if changed:
       out = io.BytesIO()
